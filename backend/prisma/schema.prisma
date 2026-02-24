@@ -1,0 +1,647 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============= TENANT & USERS =============
+
+model Tenant {
+  id        String     @id @default(cuid())
+  name      String
+  slug      String     @unique
+  logo      String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  users             User[]
+  roles             Role[]
+  projects          Project[]
+  costCodes         CostCode[]
+  locations         Location[]
+  inventoryItems    InventoryItem[]
+  equipment         Equipment[]
+  safetyChecklists  SafetyChecklist[]
+  documents         Document[]
+  employeeBadges    EmployeeBadge[] @relation("EmployeeBadges")
+  toolCheckouts     ToolCheckout[] @relation("ToolCheckouts")
+  incidents         IncidentReport[]
+
+  @@index([slug])
+}
+
+model User {
+  id        String     @id @default(cuid())
+  email     String
+  password  String
+  firstName String
+  lastName  String
+  avatar    String?
+  phone     String?
+  badgeNumber String?
+  badgeQrCode String?
+  role      Role       @relation(fields: [roleId], references: [id])
+  roleId    String
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId  String
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  timeEntries           TimeEntry[]
+  dailyReports          DailyReport[]
+  safetyObservations    SafetyObservation[]
+  documents             Document[]
+  auditLogs             AuditLog[]
+  inventoryCheckOuts    InventoryMovement[]
+  employeeBadges        EmployeeBadge[] @relation("BadgeEmployee")
+  incidentsReported     IncidentReport[] @relation("IncidentReportedBy")
+  incidentsInvestigated IncidentReport[] @relation("IncidentInvestigator")
+  correctiveActions     CorrectiveAction[]
+
+  @@unique([email, tenantId])
+  @@unique([badgeQrCode, tenantId])
+  @@index([tenantId])
+  @@index([roleId])
+  @@index([badgeQrCode])
+}
+
+model Role {
+  id        String     @id @default(cuid())
+  name      String
+  description String?
+  permissions String[]
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId  String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  users     User[]
+
+  @@unique([name, tenantId])
+  @@index([tenantId])
+}
+
+// ============= EMPLOYEE BADGES & TOOL TRACKING =============
+
+model EmployeeBadge {
+  id          String     @id @default(cuid())
+  badgeNumber String
+  qrCode      String
+  employee    User       @relation("BadgeEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  employeeId  String
+  status      String     @default("active") // active, inactive, lost, revoked
+  issuedAt    DateTime   @default(now())
+  revokedAt   DateTime?
+  tenantId    String
+  tenant      Tenant     @relation("EmployeeBadges", fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  checkouts   ToolCheckout[]
+  badgeScanLogs BadgeScanLog[]
+
+  @@unique([badgeNumber, tenantId])
+  @@unique([qrCode, tenantId])
+  @@index([employeeId])
+  @@index([tenantId])
+  @@index([status])
+}
+
+model BadgeScanLog {
+  id        String     @id @default(cuid())
+  badge     EmployeeBadge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  badgeId   String
+  scannedAt DateTime   @default(now())
+  createdAt DateTime   @default(now())
+
+  @@index([badgeId])
+  @@index([scannedAt])
+}
+
+model ToolCheckout {
+  id          String     @id @default(cuid())
+  tool        InventoryItem @relation("ToolCheckouts", fields: [toolId], references: [id], onDelete: Cascade)
+  toolId      String
+  badge       EmployeeBadge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  badgeId     String
+  
+  checkedOutAt DateTime   @default(now())
+  expectedReturnAt DateTime?
+  returnedAt  DateTime?
+  returnedCondition String? // "good", "damaged", "missing", "needs-repair"
+  
+  jobsite     String?
+  notes       String?
+  
+  checkoutLocation Location? @relation("CheckoutFrom", fields: [checkoutLocationId], references: [id])
+  checkoutLocationId String?
+  
+  returnLocation Location? @relation("CheckoutTo", fields: [returnLocationId], references: [id])
+  returnLocationId String?
+  
+  tenantId    String
+  tenant      Tenant     @relation("ToolCheckouts", fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+
+  @@index([toolId])
+  @@index([badgeId])
+  @@index([tenantId])
+  @@index([checkedOutAt])
+  @@index([returnedAt])
+  @@index([jobsite])
+}
+
+// ============= PROJECTS & COST CODES =============
+
+model Project {
+  id              String     @id @default(cuid())
+  name            String
+  description     String?
+  address         String?
+  city            String?
+  state           String?
+  zipCode         String?
+  status          String     @default("active") // active, on-hold, completed, archived
+  startDate       DateTime?
+  endDate         DateTime?
+  tenantId        String
+  tenant          Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  costCodes       CostCode[]
+  dailyReports    DailyReport[]
+  timeEntries     TimeEntry[]
+  inventoryAssignments InventoryAssignment[]
+  auditLogs       AuditLog[]
+  incidents       IncidentReport[]
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+model CostCode {
+  id          String     @id @default(cuid())
+  code        String
+  description String?
+  budget      Float?
+  tenantId    String
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projectId   String?
+  project     Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  timeEntries TimeEntry[]
+
+  @@unique([code, tenantId])
+  @@index([tenantId])
+  @@index([projectId])
+}
+
+// ============= DAILY REPORTS =============
+
+model DailyReport {
+  id              String     @id @default(cuid())
+  date            DateTime
+  project         Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId       String
+  createdBy       User       @relation(fields: [createdById], references: [id])
+  createdById     String
+  summary         String?
+  weather         String?
+  temperature     Float?
+  weatherSource   String?
+  status          String     @default("draft") // draft, submitted, approved
+  pdfUrl          String?
+  signedOffAt     DateTime?
+  signOffBy       String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  sections        DailyReportSection[]
+  media           DailyReportMedia[]
+
+  @@index([projectId])
+  @@index([createdById])
+  @@index([date])
+}
+
+model DailyReportSection {
+  id        String     @id @default(cuid())
+  title     String
+  content   String
+  order     Int
+  report    DailyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportId  String
+  createdAt DateTime   @default(now())
+
+  @@index([reportId])
+}
+
+model DailyReportMedia {
+  id        String     @id @default(cuid())
+  url       String
+  type      String    // "image" or "video"
+  caption   String?
+  report    DailyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportId  String
+  createdAt DateTime   @default(now())
+
+  @@index([reportId])
+}
+
+// ============= TIME ENTRIES & PRODUCTION =============
+
+model TimeEntry {
+  id              String     @id @default(cuid())
+  date            DateTime
+  hours           Float
+  project         Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId       String
+  costCode        CostCode   @relation(fields: [costCodeId], references: [id])
+  costCodeId      String
+  user            User       @relation(fields: [userId], references: [id])
+  userId          String
+  description     String?
+  quantity        Float?
+  unit            String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([projectId])
+  @@index([costCodeId])
+  @@index([userId])
+  @@index([date])
+}
+
+// ============= INVENTORY MANAGEMENT =============
+
+model Location {
+  id        String     @id @default(cuid())
+  name      String
+  type      String    // warehouse, jobsite, etc
+  address   String?
+  tenantId  String
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parentId  String?
+  parent    Location?  @relation("LocationHierarchy", fields: [parentId], references: [id])
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  children         Location[] @relation("LocationHierarchy")
+  inventoryItems   InventoryAssignment[]
+  movementsFrom    InventoryMovement[] @relation("from")
+  movementsTo      InventoryMovement[] @relation("to")
+  toolCheckoutFrom ToolCheckout[] @relation("CheckoutFrom")
+  toolCheckoutTo   ToolCheckout[] @relation("CheckoutTo")
+
+  @@index([tenantId])
+  @@index([parentId])
+}
+
+model InventoryItem {
+  id                String     @id @default(cuid())
+  sku               String
+  name              String
+  description       String?
+  category          String?
+  unit              String?
+  type              String     @default("asset") // asset or consumable
+  lowStockThreshold Int?
+  reorderPoint      Int?
+  qrCode            String?
+  barcode           String?
+  tenantId          String
+  tenant            Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  assignments       InventoryAssignment[]
+  movements         InventoryMovement[]
+  media             InventoryMedia[]
+  stockAlerts       StockAlert[]
+  auditLogs         AuditLog[]
+  toolCheckouts     ToolCheckout[] @relation("ToolCheckouts")
+
+  @@unique([sku, tenantId])
+  @@index([tenantId])
+  @@index([category])
+}
+
+model InventoryAssignment {
+  id          String     @id @default(cuid())
+  item        InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId      String
+  location    Location   @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  locationId  String
+  project     Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectId   String?
+  quantity    Int
+  lastUpdated DateTime   @default(now())
+
+  @@unique([itemId, locationId, projectId])
+  @@index([itemId])
+  @@index([locationId])
+  @@index([projectId])
+}
+
+model InventoryMovement {
+  id          String     @id @default(cuid())
+  item        InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId      String
+  fromLocation Location?  @relation("from", fields: [fromLocationId], references: [id])
+  fromLocationId String?
+  toLocation  Location?  @relation("to", fields: [toLocationId], references: [id])
+  toLocationId String?
+  quantity    Int
+  type        String    // "check-in", "check-out", "transfer", "adjustment"
+  notes       String?
+  
+  // Check-out/Check-in tracking
+  checkedOutBy   User?      @relation(fields: [checkedOutById], references: [id])
+  checkedOutById String?
+  checkedOutAt   DateTime?
+  expectedReturnAt DateTime?
+  returnedAt     DateTime?
+  returnedCondition String?  // "good", "damaged", "missing", "needs-repair"
+  jobsite        String?    // Which jobsite the tool went to
+  
+  createdAt   DateTime   @default(now())
+
+  @@index([itemId])
+  @@index([fromLocationId])
+  @@index([toLocationId])
+  @@index([checkedOutById])
+  @@index([createdAt])
+  @@index([returnedAt])
+}
+
+model InventoryMedia {
+  id        String     @id @default(cuid())
+  url       String
+  type      String    // image or video
+  item      InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId    String
+  createdAt DateTime   @default(now())
+
+  @@index([itemId])
+}
+
+model StockAlert {
+  id          String     @id @default(cuid())
+  item        InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId      String
+  alertType   String    // "low-stock", "out-of-stock", "overstock"
+  threshold   Int
+  currentQty  Int
+  status      String    @default("active") // "active", "acknowledged", "resolved"
+  acknowledgedBy String?
+  acknowledgedAt DateTime?
+  createdAt   DateTime   @default(now())
+
+  @@index([itemId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ============= EQUIPMENT =============
+
+model Equipment {
+  id          String     @id @default(cuid())
+  name        String
+  description String?
+  model       String?
+  serialNumber String?
+  barcode     String?
+  qrCode      String?
+  type        String?
+  status      String     @default("operational") // operational, maintenance, retired
+  purchaseDate DateTime?
+  currentLocation String?
+  assignedTo  String?    // User name or project
+  tenantId    String
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  maintenanceRecords EquipmentMaintenance[]
+  usageLogs          EquipmentUsage[]
+  auditLogs          AuditLog[]
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([barcode])
+  @@index([qrCode])
+}
+
+model EquipmentMaintenance {
+  id          String     @id @default(cuid())
+  equipment   Equipment  @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipmentId String
+  type        String    // "preventive" or "corrective"
+  description String
+  scheduledDate DateTime?
+  completedDate DateTime?
+  cost        Float?
+  notes       String?
+  createdAt   DateTime   @default(now())
+
+  @@index([equipmentId])
+  @@index([scheduledDate])
+}
+
+model EquipmentUsage {
+  id          String     @id @default(cuid())
+  equipment   Equipment  @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipmentId String
+  date        DateTime
+  hours       Float
+  location    String?
+  notes       String?
+  createdAt   DateTime   @default(now())
+
+  @@index([equipmentId])
+  @@index([date])
+}
+
+// ============= SAFETY & QUALITY =============
+
+model SafetyChecklist {
+  id          String     @id @default(cuid())
+  name        String
+  description String?
+  items       SafetyChecklistItem[]
+  tenantId    String
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  observations SafetyObservation[]
+
+  @@index([tenantId])
+}
+
+model SafetyChecklistItem {
+  id        String     @id @default(cuid())
+  checklist SafetyChecklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+  checklistId String
+  question  String
+  order     Int
+  createdAt DateTime   @default(now())
+
+  @@index([checklistId])
+}
+
+model SafetyObservation {
+  id          String     @id @default(cuid())
+  checklist   SafetyChecklist @relation(fields: [checklistId], references: [id])
+  checklistId String
+  user        User       @relation(fields: [userId], references: [id])
+  userId      String
+  responses   Json       // {"item_id": true/false}
+  notes       String?
+  severity    String?    // low, medium, high
+  createdAt   DateTime   @default(now())
+
+  @@index([checklistId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model IncidentReport {
+  id            String     @id @default(cuid())
+  title         String
+  description   String
+  severity      String    // minor, major, critical
+  type          String?   // near-miss, injury, equipment-damage, environmental
+  date          DateTime
+  location      String?
+  reportedBy    User       @relation("IncidentReportedBy", fields: [reportedById], references: [id])
+  reportedById  String
+  project       Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectId     String?
+  tenant        Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId      String
+  status        String     @default("open") // open, investigating, resolved, closed
+  investigator  User?      @relation("IncidentInvestigator", fields: [investigatorId], references: [id], onDelete: SetNull)
+  investigatorId String?
+  rootCause     String?
+  media         IncidentMedia[]
+  actions       CorrectiveAction[]
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([tenantId])
+  @@index([projectId])
+  @@index([reportedById])
+  @@index([investigatorId])
+  @@index([status])
+}
+
+model IncidentMedia {
+  id          String     @id @default(cuid())
+  incident    IncidentReport @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  incidentId  String
+  url         String
+  type        String     // photo, video
+  uploadedAt  DateTime   @default(now())
+
+  @@index([incidentId])
+}
+
+model CorrectiveAction {
+  id          String     @id @default(cuid())
+  incident    IncidentReport @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  incidentId  String
+  title       String
+  description String?
+  assignee    User       @relation(fields: [assigneeId], references: [id])
+  assigneeId  String
+  dueDate     DateTime
+  status      String     @default("pending") // pending, in-progress, completed, overdue
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([incidentId])
+  @@index([assigneeId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+// ============= DOCUMENTS =============
+
+model Document {
+  id          String     @id @default(cuid())
+  name        String
+  description String?
+  url         String
+  type        String?
+  createdBy   User       @relation(fields: [createdById], references: [id])
+  createdById String
+  tenantId    String
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  versions    DocumentVersion[]
+  auditLogs   AuditLog[]
+
+  @@index([tenantId])
+  @@index([createdById])
+}
+
+model DocumentVersion {
+  id        String     @id @default(cuid())
+  document  Document   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId String
+  version   Int
+  url       String
+  changes   String?
+  createdAt DateTime   @default(now())
+
+  @@unique([documentId, version])
+  @@index([documentId])
+}
+
+// ============= AUDIT LOGGING =============
+
+model AuditLog {
+  id        String     @id @default(cuid())
+  action    String    // "create", "update", "delete"
+  entity    String    // "project", "daily_report", etc
+  entityId  String
+  changes   Json?     // before/after values
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id])
+  createdAt DateTime   @default(now())
+
+  projectId String?
+  project   Project?   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  
+  itemId    String?
+  item      InventoryItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  
+  documentId String?
+  document   Document?  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  
+  equipmentId String?
+  equipment   Equipment? @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+
+  @@index([entity])
+  @@index([entityId])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([projectId])
+  @@index([itemId])
+  @@index([documentId])
+  @@index([equipmentId])
+}
